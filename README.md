@@ -114,6 +114,39 @@ sendResp, err := client.Send(synapse.SendParams{
 })
 ```
 
+#### Idempotent sends
+
+`Send` always sends an `idempotency_key`. If `SendParams.IdempotencyKey` is empty,
+the SDK generates a random UUID v4 for that call and reuses the same key on
+every automatic retry, so a retry after a 5xx, 429 or network error cannot
+deliver a second email. Two separate `Send` calls get different keys. The key is
+set on the SDK's own copy of the params; your `SendParams` value is not changed.
+
+To deduplicate across calls (for example a retry in your own job queue), pass
+your own key; it is sent unchanged:
+
+```go
+sendResp, err := client.Send(synapse.SendParams{
+	TemplateSlug:   "welcome",
+	To:             map[string]interface{}{"email": "jane@example.com"},
+	IdempotencyKey: "welcome-user-42",
+})
+```
+
+The server remembers a key for 24 hours per workspace and environment. A repeat
+of the same key and body returns the first result (the response carries the
+header `Idempotent-Replayed: true`) and sends nothing. Error codes you may see:
+
+- `409` `idempotency_in_progress`: another request with this key is still
+  running. Not retried by the SDK; retry later.
+- `422` `idempotency_key_reused`: the key was already used with a different
+  body. Not retried; use a new key. Returned as `*synapse.SynapseValidationError`
+  with `Code == "idempotency_key_reused"`.
+- `503` `idempotency_store_unavailable`: retried automatically with the same key.
+
+Only `Send` generates a key. `Track`, `Identify` and the other methods are
+unchanged.
+
 ### Manage Contacts
 
 ```go
@@ -227,7 +260,9 @@ The SDK automatically retries on:
 
 Backoff: `min(1.0 * 2^attempt, 30.0) + random(0, 0.5)` seconds.
 
-Non-retryable errors (401, 403, 422) are returned immediately.
+Non-retryable errors (401, 403, 409, 422) are returned immediately.
+
+Every retry of `Send` uses the same `idempotency_key` (see [Idempotent sends](#idempotent-sends)).
 
 ## Environment Detection
 

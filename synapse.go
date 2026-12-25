@@ -132,7 +132,20 @@ func (c *Client) IdentifyBatch(params IdentifyBatchParams) (*BulkContactResponse
 }
 
 // Send sends an email using a template.
+//
+// When params.IdempotencyKey is empty, Send generates a UUID v4 key and sends
+// the same key on every retry of this call, so a retried request cannot
+// deliver a second email. The generated key is set on Send's own copy of
+// params only; the caller's value is never modified. A key supplied by the
+// caller is sent unchanged.
 func (c *Client) Send(params SendParams) (*SendResponse, error) {
+	if params.IdempotencyKey == "" {
+		key, err := newIdempotencyKey()
+		if err != nil {
+			return nil, err
+		}
+		params.IdempotencyKey = key
+	}
 	var resp SendResponse
 	if err := c.request("POST", "/v1/send", params, &resp); err != nil {
 		return nil, err
